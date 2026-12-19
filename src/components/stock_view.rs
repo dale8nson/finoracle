@@ -1,7 +1,7 @@
 use crate::STOCK_INFO;
 use dioxus::prelude::*;
 use serde_json::{Map, Number, Value};
-// use std::env;
+use std::env;
 
 // fn get_api_key() -> String {
 //     let vars = &mut env::vars();
@@ -12,99 +12,120 @@ use serde_json::{Map, Number, Value};
 
 #[component]
 pub fn StockView(symbol: Signal<(String, String)>) -> Element {
-    let api_key: &'static str = env!("FINNHUB_API_KEY");
+    let api_key = use_resource(|| async { get_finnhub_api_key().await });
 
-    let ak = api_key.to_owned();
-    let stock = use_resource(move || {
-        let ak = ak.clone();
-        async move { get_stock_quote(symbol().0, ak).await }
+    // let api_key = match api_key.read_unchecked().to_owned() {
+    //     Some(res) => match res {
+    //         Ok(s) => s,
+    //         Err(e) => e.to_string(),
+    //     },
+    //     None => String::from("Error retrieving api key"),
+    // };
+
+    // println!("{}", api_key);
+    //
+
+    let mut stock = use_signal(|| Map::<String, Value>::new());
+    // let mut quote = use_signal(|| Map::<String, Value>::new());
+    let mut current_price = use_signal(|| String::from(""));
+    let mut opening_price = use_signal(|| String::from(""));
+    let mut previous_close = use_signal(|| String::from(""));
+    let mut high = use_signal(|| String::from(""));
+    let mut low = use_signal(|| String::from(""));
+    let mut change = use_signal(|| String::from(""));
+    let mut change_percent = use_signal(|| String::from(""));
+    let mut metrics = use_signal(|| Value::Object(Map::<String, Value>::new()));
+
+    let mut financials = use_signal(|| Map::<String, Value>::new());
+
+    use_effect(move || {
+        let _ = symbol();
+        let api_key = api_key.read().clone();
+        if let Some(Ok(key)) = api_key {
+            let symbol = symbol().0.clone();
+            // let stock = stock.clone();
+            spawn(async move {
+                if let Ok(data) = get_stock_quote(symbol.clone(), key.clone()).await {
+                    stock.set(data);
+                }
+                if let Ok(data) = get_basic_financials(symbol.clone(), key).await {
+                    financials.set(data);
+                }
+            });
+        }
     });
 
-    let ak = api_key.to_owned();
-    let financials = use_resource(move || {
-        let ak = ak.clone();
-        async move { get_basic_financials(symbol().0, ak.to_string()).await }
+    use_effect(move || {
+        current_price.set(
+            stock()
+                .get("c")
+                .unwrap_or(&Value::Number(Number::from_f64(0.0).unwrap()))
+                .as_f64()
+                .unwrap()
+                .to_string(),
+        );
+
+        opening_price.set(
+            stock()
+                .get("o")
+                .unwrap_or(&Value::Number(Number::from_f64(0.0).unwrap()))
+                .as_f64()
+                .unwrap()
+                .to_string(),
+        );
+
+        previous_close.set(
+            stock()
+                .get("pc")
+                .unwrap_or(&Value::Number(Number::from_f64(0.0).unwrap()))
+                .as_f64()
+                .unwrap()
+                .to_string(),
+        );
+
+        high.set(
+            stock()
+                .get("h")
+                .unwrap_or(&Value::Number(Number::from_f64(0.0).unwrap()))
+                .as_f64()
+                .unwrap()
+                .to_string(),
+        );
+
+        low.set(
+            stock()
+                .get("l")
+                .unwrap_or(&Value::Number(Number::from_f64(0.0).unwrap()))
+                .as_f64()
+                .unwrap()
+                .to_string(),
+        );
+
+        change.set(
+            stock()
+                .get("d")
+                .unwrap_or(&Value::Number(Number::from_f64(0.0).unwrap()))
+                .as_f64()
+                .unwrap_or(0.0)
+                .to_string(),
+        );
+
+        change_percent.set(
+            stock()
+                .get("dp")
+                .unwrap_or(&Value::Number(Number::from_f64(0.0).unwrap()))
+                .as_f64()
+                .unwrap_or(0.0)
+                .to_string(),
+        );
+
+        metrics.set(
+            financials()
+                .get("metric")
+                .unwrap_or(&Value::Object(Map::<String, Value>::new()))
+                .to_owned(),
+        );
     });
-
-    let quote = stock
-        .read_unchecked()
-        .to_owned()
-        .unwrap_or(Ok(Map::<String, Value>::new()))
-        .unwrap_or(Map::<String, Value>::new());
-
-    let current_price = quote
-        .to_owned()
-        .get("c")
-        .unwrap_or(&Value::Number(Number::from_f64(0.0).unwrap()))
-        .as_f64()
-        .unwrap()
-        .to_string();
-
-    let opening_price = quote
-        .to_owned()
-        .get("o")
-        .unwrap_or(&Value::Number(Number::from_f64(0.0).unwrap()))
-        .as_f64()
-        .unwrap()
-        .to_string();
-    let previous_close = quote
-        .to_owned()
-        .get("pc")
-        .unwrap_or(&Value::Number(Number::from_f64(0.0).unwrap()))
-        .as_f64()
-        .unwrap()
-        .to_string();
-    let high = quote
-        .to_owned()
-        .get("h")
-        .unwrap_or(&Value::Number(Number::from_f64(0.0).unwrap()))
-        .as_f64()
-        .unwrap()
-        .to_string();
-    let low = quote
-        .to_owned()
-        .get("l")
-        .unwrap_or(&Value::Number(Number::from_f64(0.0).unwrap()))
-        .as_f64()
-        .unwrap()
-        .to_string();
-    let change = quote
-        .to_owned()
-        .get("d")
-        .unwrap_or(&Value::Number(Number::from_f64(0.0).unwrap()))
-        .as_f64()
-        .unwrap_or(-9999.0)
-        .to_string();
-    let change_percent = quote
-        .to_owned()
-        .get("dp")
-        .unwrap_or(&Value::Number(Number::from_f64(0.0).unwrap()))
-        .as_f64()
-        .unwrap_or(-9999.0)
-        .to_string();
-
-    let metrics = financials
-        .read_unchecked()
-        .to_owned()
-        .unwrap_or(Ok(<Map<String, Value>>::new()))
-        .ok()
-        .unwrap()
-        .get("metric")
-        .unwrap_or(&Value::Object(Map::<String, Value>::new()))
-        .to_owned();
-
-    let desc = financials
-        .read_unchecked()
-        .to_owned()
-        .unwrap_or(Ok(<Map<String, Value>>::new()))
-        .ok()
-        .unwrap()
-        .get("description")
-        .unwrap_or(&Value::Object(Map::<String, Value>::new()))
-        .to_owned()
-        .as_str()
-        .unwrap_or(format!("{quote:?}").as_str())
-        .to_owned();
 
     rsx! {
              div {class:"w-[100%] h-[100%] flex flex-col p-[0.75rem] m-auto w-[100%] overflow-y-scroll relative",
@@ -128,7 +149,7 @@ pub fn StockView(symbol: Signal<(String, String)>) -> Element {
                  p {"${high}"}
                  h3 {"Low"}
                  p {"${low}"}
-                 for (k, v) in metrics.as_object().unwrap().into_iter() {
+                 for (k, v) in metrics().as_object().unwrap_or(&Map::<String, Value>::new()).into_iter() {
                      div {class:"flex flex-col justify-center items-start", h3 {{k.chars().fold(String::from(""), |a, e|
                          {
                              let len = &a.len();
@@ -189,4 +210,14 @@ async fn get_basic_financials(
     .await?;
     let financials: serde_json::Value = serde_json::from_str(&body)?;
     Ok(financials.as_object().unwrap().clone())
+}
+
+#[server]
+async fn get_finnhub_api_key() -> Result<String, ServerFnError> {
+    let key = match std::env::var("FINNHUB_API_KEY") {
+        Ok(res) => res,
+        Err(e) => e.to_string(),
+    };
+
+    Ok(key)
 }

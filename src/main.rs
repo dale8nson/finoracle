@@ -2,6 +2,8 @@ mod components;
 use crate::STOCK_INFO;
 use components::*;
 use dioxus::prelude::*;
+use dioxus_cli_config;
+use dotenvy::dotenv;
 
 pub static COUNTRY: GlobalSignal<String> = Global::new(|| String::from("US"));
 pub static LOG: GlobalSignal<String> = Global::new(|| String::from(""));
@@ -47,6 +49,9 @@ fn main() {
     //     Err(e) => *LOG.write() = e.to_string(),
     // }
     // #[cfg(feature = "web")]
+    #[cfg(not(target_arch = "wasm32"))]
+    dotenv().ok();
+
     dioxus::launch(App);
 }
 
@@ -64,8 +69,8 @@ fn App() -> Element {
 /// Home page
 #[component]
 fn Home() -> Element {
-    let mut symbol = use_signal(|| (String::from(""), String::from("")));
-    let size = use_signal(|| (0, 0));
+    let symbol = use_signal(|| (String::from(""), String::from("")));
+    let _size = use_signal(|| (0, 0));
 
     rsx! {
         main {id:"main", class:"w-[100%] h-[95vh] grid grid-cols-4 gap-x-[2rem]",

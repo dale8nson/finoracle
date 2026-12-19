@@ -4,9 +4,14 @@ use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 use std::cmp::Ordering;
+use std::env;
 use std::fmt;
 use std::marker::PhantomData;
-use web_sys::wasm_bindgen::JsCast;
+#[cfg(feature = "web")]
+use web_sys;
+#[cfg(feature = "web")]
+use web_sys::wasm_bindgen::{JsCast, JsValue};
+#[cfg(feature = "web")]
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
 
 #[derive(Deserialize, Debug, PartialEq, PartialOrd, Clone)]
@@ -66,7 +71,17 @@ impl From<DataPoint> for String {
 
 #[component]
 pub fn ChartView(symbol: Signal<(String, String)>) -> Element {
-    let api_key: &'static str = env!("FINNHUB_API_KEY");
+    let api_key = use_resource(move || async move { get_finnhub_api_key().await });
+
+    // let api_key = match api_key.read_unchecked().to_owned() {
+    //     Some(res) => match res {
+    //         Ok(s) => s,
+    //         Err(e) => e.to_string(),
+    //     },
+    //     None => String::from("Error retrieving api key"),
+    // };
+
+    // println!("{}", api_key);
 
     let mut selected_tab = use_signal(|| String::from("annual"));
     let mut series_btn = use_signal(|| false);
@@ -74,16 +89,24 @@ pub fn ChartView(symbol: Signal<(String, String)>) -> Element {
     // let mut selected_quarterly_series = use_signal(|| HashSet::<String>::new());
     let mut selected_annual_series = use_signal(|| String::from(""));
     let mut selected_quarterly_series = use_signal(|| String::from(""));
-    let dummy_string = String::from("");
-    let dummy_val = Value::Null;
-    let mut selected_financial: Signal<Option<(String, Value)>> = use_signal(|| None);
-    let mut canvas: Signal<Option<Event<MountedData>>> = use_signal(|| None);
+    let _dummy_string = String::from("");
+    let _dummy_val = Value::Null;
+    let _selected_financial: Signal<Option<(String, Value)>> = use_signal(|| None);
+    let _canvas: Signal<Option<Event<MountedData>>> = use_signal(|| None);
     let mut size: Signal<Option<(f64, f64)>> = use_signal(|| None);
+    let mut financials = use_signal(|| Map::<String, Value>::new());
 
-    let ak = api_key.to_owned();
-    let financials = use_resource(move || {
-        let ak = ak.clone();
-        async move { get_basic_financials(symbol().0, ak).await }
+    use_effect(move || {
+        let api_key = api_key.read().clone();
+        if let Some(Ok(key)) = api_key {
+            let symbol = symbol().0.clone();
+            // let stock = stock.clone();
+            spawn(async move {
+                if let Ok(data) = get_basic_financials(symbol.clone(), key).await {
+                    financials.set(data);
+                }
+            });
+        }
     });
 
     let mut series = use_signal(|| Map::<String, Value>::new());
@@ -95,12 +118,7 @@ pub fn ChartView(symbol: Signal<(String, String)>) -> Element {
 
     use_effect(move || {
         series.set(
-            financials
-                .read_unchecked()
-                .to_owned()
-                .unwrap_or(Ok(Map::<String, Value>::new()))
-                .ok()
-                .unwrap()
+            financials()
                 .get("series")
                 .unwrap_or(&Value::Object(Map::<String, Value>::new()))
                 .as_object()
@@ -109,6 +127,7 @@ pub fn ChartView(symbol: Signal<(String, String)>) -> Element {
         );
     });
 
+    #[cfg(feature = "web")]
     use_effect(move || {
         let document = web_sys::window().unwrap().document().unwrap();
         let container = document.get_element_by_id("chart-container").unwrap();
@@ -159,14 +178,17 @@ pub fn ChartView(symbol: Signal<(String, String)>) -> Element {
             dates.push(dp.period);
             values.push(dp.v);
         }
-
+        #[cfg(feature = "web")]
         let document = web_sys::window().unwrap().document().unwrap();
+        #[cfg(feature = "web")]
         let el = document.get_element_by_id("chart").unwrap();
+        #[cfg(feature = "web")]
         let canvas: HtmlCanvasElement = el.dyn_into::<HtmlCanvasElement>().map_err(|_| ()).unwrap();
+        #[cfg(feature = "web")]
         if let Some(size) = size() {
             canvas.set_width(size.0 as u32);
             canvas.set_height((size.1 * 0.7f64) as u32);
-
+            #[cfg(feature = "web")]
             let ctx = canvas
                 .get_context("2d")
                 .unwrap()
@@ -400,4 +422,16 @@ async fn get_basic_financials(
     .await?;
     let financials: serde_json::Value = serde_json::from_str(&body)?;
     Ok(financials.as_object().unwrap().clone())
+}
+
+#[server]
+async fn get_finnhub_api_key() -> Result<String, ServerFnError> {
+    let key = match std::env::var("FINNHUB_API_KEY") {
+        Ok(res) => res,
+        Err(e) => e.to_string(),
+    };
+
+    println!("get_finnhub_api_key result: {}", key);
+
+    Ok(key)
 }

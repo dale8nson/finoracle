@@ -2,7 +2,13 @@ use crate::COUNTRY;
 use dioxus::prelude::*;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
-// use std::env;
+use std::env;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_futures::spawn_local;
+#[cfg(feature = "web")]
+use web_sys::console::log;
+#[cfg(feature = "web")]
+use web_sys::wasm_bindgen::JsValue;
 // use std::env::Vars;
 
 pub static STOCK_INFO: GlobalSignal<Map<String, Value>> =
@@ -10,7 +16,25 @@ pub static STOCK_INFO: GlobalSignal<Map<String, Value>> =
 
 #[component]
 pub fn StockList(symbol: Signal<(String, String)>) -> Element {
-    let api_key: &'static str = env!("FINNHUB_API_KEY");
+    // #[cfg(debug_assertions)]
+    // dotenv().ok();
+    //
+    let mut symbols = use_signal(|| Vec::<Map<String, Value>>::new());
+    let mut stock_list = use_signal(|| BTreeMap::<String, String>::new());
+    let mut filtered_stock_list = use_signal(|| BTreeMap::<String, Value>::new());
+
+    let api_key = use_resource(move || async move { get_finnhub_api_key().await });
+
+    // let api_key = match api_key.read_unchecked().to_owned() {
+    //     Some(res) => match res {
+    //         Ok(s) => s,
+    //         Err(e) => e.to_string(),
+    //     },
+    //     None => String::from("Error retrieving api key"),
+    // };
+
+    // println!("{}", api_key);
+    //
 
     let mut search_term = use_signal(|| String::from(""));
 
@@ -33,62 +57,133 @@ pub fn StockList(symbol: Signal<(String, String)>) -> Element {
 
     // let ak = &api_key.1.to_owned();
     // let ak = ak.to_owned();
-    let symbols = use_resource(move || {
-        // let country = COUNTRY();
-        let ak = api_key.clone();
-        async move { fetch_symbols(country(), ak.to_string()).await }
+    //
+
+    use_effect(move || {
+        let _ = symbols();
+        let api_key = api_key.read().clone();
+        if let Some(Ok(key)) = api_key {
+            let symbol = symbol().0.clone();
+
+            #[cfg(target_arch = "wasm32")]
+            if symbols().is_empty() {
+                spawn_local(async move {
+                    #[cfg(feature = "web")]
+                    log(&web_sys::js_sys::Array::from_iter(
+                        [JsValue::from_str(
+                            format!("{}", "Spawn_local started").as_str(),
+                        )]
+                        .iter(),
+                    ));
+                    match fetch_symbols(COUNTRY(), key.clone()).await {
+                        Ok(data) => {
+                            symbols.set(data);
+                            #[cfg(feature = "web")]
+                            log(&web_sys::js_sys::Array::from_iter(
+                                [JsValue::from_str("Successfully fetched symbols")].iter(),
+                            ));
+                        }
+                        Err(e) => {
+                            #[cfg(feature = "web")]
+                            log(&web_sys::js_sys::Array::from_iter(
+                                [JsValue::from_str(
+                                    format!("Failed to fetch symbols: {e}").as_str(),
+                                )]
+                                .iter(),
+                            ));
+                        }
+                    }
+                })
+            };
+        }
     });
 
-    let value = Value::String("".to_string());
-    let mut stock_list: BTreeMap<String, String> = {
-        let s = &*symbols.read_unchecked();
-        if let Some(s) = s {
-            // api_key = s.1.clone();
-            if let Ok(s) = s {
-                s.iter()
-                    .map(|s| {
-                        let symbol = &s
-                            .get("symbol")
-                            .unwrap_or(&value)
-                            .as_str()
-                            .unwrap_or("")
-                            .to_string();
-                        let description = &s
-                            .get("description")
-                            .unwrap_or(&value)
-                            .as_str()
-                            .unwrap_or("")
-                            .to_string();
-                        (symbol.to_owned(), description.to_owned())
-                    })
-                    // .collect::<Vec<(String, String)>>()
-                    .into_iter()
-                    .collect::<BTreeMap<String, String>>()
-            } else {
-                BTreeMap::<String, String>::new()
-            }
-        } else {
-            BTreeMap::<String, String>::new()
-        }
-    };
+    // let symbols = use_resource(move || {
+    //     // let country = COUNTRY();
+    //     let ak = api_key.clone();
+    //     async move { fetch_symbols(country(), ak).await }
+    // });
+    //
 
-    let find_match = move |sym: String| match &*symbols.read_unchecked() {
-        Some(Ok(s)) => s
-            .into_iter()
-            .find(|map| map["symbol"] == sym)
+    use_effect(move || {
+        let symbols = symbols();
+
+        stock_list.set(
+            symbols
+                .iter()
+                .map(|s| {
+                    let symbol = &s
+                        .get("symbol")
+                        .unwrap_or(&Value::String("".to_string()))
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string();
+
+                    let description = &s
+                        .get("description")
+                        .unwrap_or(&Value::String("".to_string()))
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string();
+
+                    (symbol.to_owned(), description.to_owned())
+
+                    // .collect::<Vec<(String, String)>>()
+                })
+                .into_iter()
+                .collect::<BTreeMap<String, String>>(),
+        );
+    });
+
+    // let value = Value::String("".to_string());
+    // let stock_list: BTreeMap<String, String> = symbols().iter()
+    //                 .map(|s| {
+    //                     let symbol = &s
+    //                         .get("symbol")
+    //                         .unwrap_or(&value)
+    //                         .as_str()
+    //                         .unwrap_or("")
+    //                         .to_string();
+    //                 let description = &s
+    //                     .get("description")
+    //                     .unwrap_or(&value)
+    //                     .as_str()
+    //                     .unwrap_or("")
+    //                     .to_string();
+    //                 (symbol.to_owned(), description.to_owned())
+    //             })
+    //             // .collect::<Vec<(String, String)>>()
+    //             .into_iter()
+    //             .collect::<BTreeMap<String, String>>()
+    //     } else {
+    //         BTreeMap::<String, String>::new()
+    //     }
+    // } else {
+    //     BTreeMap::<String, String>::new()
+    // }
+    // };
+    //
+
+    let find_match = move |sym: String| {
+        symbols()
+            .iter()
+            .find(|map| {
+                if let Some(s) = map.get("symbol") {
+                    if let Some(s) = s.as_str() {
+                        s == sym.as_str()
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            })
             .unwrap_or(&Map::<String, Value>::new())
-            .to_owned(),
-        Some(Err(_)) => Map::<String, Value>::new(),
-        _ => Map::<String, Value>::new(),
+            .to_owned()
     };
 
     // let stock_list = stock_list.unwrap_or(Vec::<(String, String)>::new());
     // stock_list.sort();
-
-    let stock_list = stock_list.into_iter().filter(|(symbol, desc)| {
-        symbol.as_str().contains(search_term().as_str())
-            || desc.as_str().contains(search_term().as_str())
-    });
 
     rsx! {
         div { class:"flex flex-col justify-start items-center w-[100%] h-[99.5%]",
@@ -111,7 +206,10 @@ pub fn StockList(symbol: Signal<(String, String)>) -> Element {
             }
             div {class:"border-[#ffffff] w-[100%] h-[90%] flex flex-col p-[0.125rem] overflow-x-hidden",
                 ul {class:"w-[100%] max-h-[90%] list-none list-outside ml-[0px] pl-[0.5rem]",
-            {stock_list.map(|(sym, desc)| {
+            {stock_list().into_iter().filter(|(symbol, desc)| {
+                symbol.as_str().contains(search_term().as_str())
+                    || desc.as_str().contains(search_term().as_str())
+            }).map(|(sym, desc)| {
                 rsx! {
                         li { class: "text-[#ffffff] bg-[#000000] my-[0px] w-full",
                             button {color: if sym.to_owned() == symbol().0 {"#0000ee"} else {"#ffffff"} , onclick:move |_| { symbol.set((sym.to_owned(), desc.to_owned())); *STOCK_INFO.write() = find_match(sym.to_owned())},class:"border-none grid-cols-4 hover:cursor-pointer hover:text-[#0000ee] bg-[#000000] text-left text-[#ffffff] w-[100%] font-bold text-[1.125rem] my-[0px] py-0 mx-[5px]", display:"grid",
@@ -151,4 +249,16 @@ async fn fetch_symbols(
     );
 
     Ok(symbols)
+}
+
+#[server]
+async fn get_finnhub_api_key() -> Result<String, ServerFnError> {
+    let key = match std::env::var("FINNHUB_API_KEY") {
+        Ok(res) => res,
+        Err(e) => e.to_string(),
+    };
+
+    println!("get_finnhub_api_key result: {}", key);
+
+    Ok(key)
 }
